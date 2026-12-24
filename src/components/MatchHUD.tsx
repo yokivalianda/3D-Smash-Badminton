@@ -1,10 +1,12 @@
-import { Camera, Gamepad2, Pause, Volume2, VolumeX } from 'lucide-react';
+import { Camera, Gamepad2, Maximize2, Minimize2, Pause, Volume2, VolumeX } from 'lucide-react';
 import type { HudSnapshot } from '../game/types';
 
 interface MatchHUDProps {
   hud: HudSnapshot;
+  isFullscreen: boolean;
   onCycleCamera: () => void;
   onToggleMute: () => void;
+  onToggleFullscreen: () => void;
   onToggleMobileControls: () => void;
   onPause: () => void;
 }
@@ -18,8 +20,10 @@ const CALLOUT_TONE_CLASSES = {
 
 export function MatchHUD({
   hud,
+  isFullscreen,
   onCycleCamera,
   onToggleMute,
+  onToggleFullscreen,
   onToggleMobileControls,
   onPause,
 }: MatchHUDProps) {
@@ -41,21 +45,21 @@ export function MatchHUD({
               : '';
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-3 sm:p-5">
+    <div className="safe-area-hud pointer-events-none absolute inset-0 z-10 flex flex-col justify-between sm:p-5">
       {/* Top Row: BWF-style Broadcast Scoreboard + Utility Controls */}
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-2">
         {/* Compact Broadcast Scoreboard */}
         <div className="hud-surface overflow-hidden rounded-lg">
-          <div className="grid min-w-[196px] grid-cols-[4px_1fr_20px_42px] items-center border-b border-white/10">
+          <div className="grid min-w-[168px] grid-cols-[4px_1fr_18px_38px] items-center border-b border-white/10 sm:min-w-[196px] sm:grid-cols-[4px_1fr_20px_42px]">
             <div className="h-full bg-red-600" aria-hidden="true" />
-            <span className="truncate px-2.5 py-1.5 text-xs font-bold tracking-wide text-white uppercase">
+            <span className="truncate px-2 py-1 text-[11px] font-bold tracking-wide text-white uppercase sm:px-2.5 sm:py-1.5 sm:text-xs">
               {hud.settings.playerName}
             </span>
             <div className="flex items-center justify-center">
               {hud.server === 'player' && (
                 <svg
-                  width="11"
-                  height="11"
+                  width="10"
+                  height="10"
                   viewBox="0 0 12 12"
                   fill="#FACC15"
                   aria-label="Servis"
@@ -64,21 +68,21 @@ export function MatchHUD({
                 </svg>
               )}
             </div>
-            <div className="flex h-full items-center justify-center bg-slate-950/75 font-display text-2xl leading-none font-bold text-white tabular-nums">
+            <div className="flex h-full items-center justify-center bg-slate-950/75 font-display text-xl leading-none font-bold text-white tabular-nums sm:text-2xl">
               {hud.playerScore}
             </div>
           </div>
 
-          <div className="grid min-w-[196px] grid-cols-[4px_1fr_20px_42px] items-center">
+          <div className="grid min-w-[168px] grid-cols-[4px_1fr_18px_38px] items-center sm:min-w-[196px] sm:grid-cols-[4px_1fr_20px_42px]">
             <div className="h-full bg-blue-600" aria-hidden="true" />
-            <span className="truncate px-2.5 py-1.5 text-xs font-bold tracking-wide text-slate-200 uppercase">
+            <span className="truncate px-2 py-1 text-[11px] font-bold tracking-wide text-slate-200 uppercase sm:px-2.5 sm:py-1.5 sm:text-xs">
               AI Lawan
             </span>
             <div className="flex items-center justify-center">
               {hud.server === 'ai' && (
                 <svg
-                  width="11"
-                  height="11"
+                  width="10"
+                  height="10"
                   viewBox="0 0 12 12"
                   fill="#FACC15"
                   aria-label="Servis AI"
@@ -87,13 +91,13 @@ export function MatchHUD({
                 </svg>
               )}
             </div>
-            <div className="flex h-full items-center justify-center bg-slate-950/75 font-display text-2xl leading-none font-bold text-white tabular-nums">
+            <div className="flex h-full items-center justify-center bg-slate-950/75 font-display text-xl leading-none font-bold text-white tabular-nums sm:text-2xl">
               {hud.aiScore}
             </div>
           </div>
 
           {statusLabel && (
-            <div className="flex items-center justify-between border-t border-white/10 bg-slate-950/85 px-2.5 py-1 text-[11px] font-semibold tracking-wider text-amber-300 uppercase">
+            <div className="flex items-center justify-between border-t border-white/10 bg-slate-950/85 px-2 py-0.5 text-[10px] font-semibold tracking-wider text-amber-300 uppercase sm:px-2.5 sm:py-1 sm:text-[11px]">
               <span>{statusLabel}</span>
               {hud.lastShotSpeedKmh > 0 && (
                 <span className="font-mono text-slate-300 tabular-nums">
@@ -108,8 +112,22 @@ export function MatchHUD({
         <div className="pointer-events-auto flex items-center gap-1.5">
           <button
             type="button"
+            onClick={onToggleFullscreen}
+            className="hud-surface flex h-9 w-9 items-center justify-center rounded-lg text-slate-200 transition-colors hover:bg-slate-800/90 hover:text-white focus-visible:outline-2 focus-visible:outline-amber-400 sm:h-10 sm:w-10"
+            aria-label={isFullscreen ? 'Keluar fullscreen' : 'Masuk fullscreen'}
+            title={isFullscreen ? 'Keluar fullscreen' : 'Fullscreen Landscape'}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-4 w-4" />
+            ) : (
+              <Maximize2 className="h-4 w-4" />
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={onCycleCamera}
-            className="hud-surface flex h-10 w-10 items-center justify-center rounded-lg text-slate-200 transition-colors hover:bg-slate-800/90 hover:text-white focus-visible:outline-2 focus-visible:outline-amber-400"
+            className="hud-surface flex h-9 w-9 items-center justify-center rounded-lg text-slate-200 transition-colors hover:bg-slate-800/90 hover:text-white focus-visible:outline-2 focus-visible:outline-amber-400 sm:h-10 sm:w-10"
             aria-label="Ganti kamera"
             title="Ganti kamera (C)"
           >
@@ -119,7 +137,7 @@ export function MatchHUD({
           <button
             type="button"
             onClick={onToggleMobileControls}
-            className={`hud-surface flex h-10 w-10 items-center justify-center rounded-lg transition-colors hover:bg-slate-800/90 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+            className={`hud-surface flex h-9 w-9 items-center justify-center rounded-lg transition-colors hover:bg-slate-800/90 focus-visible:outline-2 focus-visible:outline-amber-400 sm:h-10 sm:w-10 ${
               hud.settings.showMobileControls ? 'text-amber-300' : 'text-slate-200'
             }`}
             aria-label="Tampilkan tombol sentuh"
@@ -131,7 +149,7 @@ export function MatchHUD({
           <button
             type="button"
             onClick={onToggleMute}
-            className="hud-surface flex h-10 w-10 items-center justify-center rounded-lg text-slate-200 transition-colors hover:bg-slate-800/90 hover:text-white focus-visible:outline-2 focus-visible:outline-amber-400"
+            className="hud-surface flex h-9 w-9 items-center justify-center rounded-lg text-slate-200 transition-colors hover:bg-slate-800/90 hover:text-white focus-visible:outline-2 focus-visible:outline-amber-400 sm:h-10 sm:w-10"
             aria-label={hud.settings.muted ? 'Aktifkan suara' : 'Bisukan suara'}
             title="Suara (M)"
           >
@@ -145,7 +163,7 @@ export function MatchHUD({
           <button
             type="button"
             onClick={onPause}
-            className="hud-surface flex h-10 w-10 items-center justify-center rounded-lg text-slate-200 transition-colors hover:bg-slate-800/90 hover:text-white focus-visible:outline-2 focus-visible:outline-amber-400"
+            className="hud-surface flex h-9 w-9 items-center justify-center rounded-lg text-slate-200 transition-colors hover:bg-slate-800/90 hover:text-white focus-visible:outline-2 focus-visible:outline-amber-400 sm:h-10 sm:w-10"
             aria-label="Jeda pertandingan"
             title="Jeda (Esc)"
           >

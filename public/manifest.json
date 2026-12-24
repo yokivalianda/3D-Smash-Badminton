@@ -1,0 +1,11 @@
+{
+  "name": "SMASH 3D – Badminton Championship",
+  "short_name": "SMASH 3D",
+  "description": "Simulator badminton 3D interaktif dengan fisika shuttlecock realistis, kontrol desktop & mobile, dan lawan AI.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#08101a",
+  "theme_color": "#08101a"
+}

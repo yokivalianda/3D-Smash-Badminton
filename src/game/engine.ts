@@ -448,6 +448,9 @@ export class BadmintonEngine {
 
   private bindEvents(): void {
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleOrientationChange);
+    document.addEventListener('fullscreenchange', this.handleOrientationChange);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
@@ -460,10 +463,26 @@ export class BadmintonEngine {
     );
   }
 
+  private handleOrientationChange = (): void => {
+    this.handleResize();
+    window.setTimeout(() => this.handleResize(), 180);
+    window.setTimeout(() => this.handleResize(), 450);
+  };
+
   private handleResize = (): void => {
     if (this.disposed || !this.renderer) return;
-    const width = Math.max(1, this.container.clientWidth || window.innerWidth);
-    const height = Math.max(1, this.container.clientHeight || window.innerHeight);
+    const width = Math.max(
+      1,
+      this.container.clientWidth ||
+        window.visualViewport?.width ||
+        window.innerWidth,
+    );
+    const height = Math.max(
+      1,
+      this.container.clientHeight ||
+        window.visualViewport?.height ||
+        window.innerHeight,
+    );
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
@@ -1936,6 +1955,9 @@ export class BadmintonEngine {
     window.clearTimeout(this.frameId);
 
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleOrientationChange);
+    document.removeEventListener('fullscreenchange', this.handleOrientationChange);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);

@@ -64,7 +64,7 @@ export function MobileControls({
     };
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between p-4 pb-6 sm:p-6">
+    <div className="safe-area-controls pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between">
       {/* Left Virtual Joystick */}
       <div
         ref={baseRef}
