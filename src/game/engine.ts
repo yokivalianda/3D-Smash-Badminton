@@ -61,6 +61,12 @@ interface ActorState {
   vy: number;
   vz: number;
   facingY: number;
+  bodyYaw: number;
+  wasAirborne: boolean;
+  squashY: number;
+  lungeTimer: number;
+  lungeDirX: number;
+  lungeDirZ: number;
   swingTimer: number;
   swingDuration: number;
   swingType: ShotType;
@@ -328,8 +334,14 @@ export class BadmintonEngine {
       vy: 0,
       vz: 0,
       facingY: 0,
+      bodyYaw: 0,
+      wasAirborne: false,
+      squashY: 1,
+      lungeTimer: 0,
+      lungeDirX: 0,
+      lungeDirZ: 0,
       swingTimer: 0,
-      swingDuration: 0.28,
+      swingDuration: 0.34,
       swingType: 'forehand',
       hitCooldown: 0,
       animPhase: 0,
@@ -345,8 +357,14 @@ export class BadmintonEngine {
       vy: 0,
       vz: 0,
       facingY: Math.PI,
+      bodyYaw: Math.PI,
+      wasAirborne: false,
+      squashY: 1,
+      lungeTimer: 0,
+      lungeDirX: 0,
+      lungeDirZ: 0,
       swingTimer: 0,
-      swingDuration: 0.28,
+      swingDuration: 0.34,
       swingType: 'forehand',
       hitCooldown: 0,
       animPhase: 1.5,
@@ -1236,22 +1254,30 @@ export class BadmintonEngine {
       );
     }
 
-    // Jump physics + input buffer
+    // Jump physics + input buffer + takeoff stretch & landing squash puff
     if (this.jumpBufferTimer > 0) {
       this.jumpBufferTimer -= dt;
       if (this.player.y <= 0.02) {
         this.player.vy = RULES.jumpVelocity;
+        this.player.squashY = 1.12;
         this.jumpBufferTimer = 0;
         this.audio.playJump();
+        this.spawnBurst(this.player.x, 0.05, this.player.z, 0xe2e8f0, 4);
       }
     }
 
     if (this.player.y > 0 || this.player.vy > 0) {
+      this.player.wasAirborne = true;
       this.player.vy -= RULES.gravity * 1.45 * dt;
       this.player.y += this.player.vy * dt;
       if (this.player.y <= 0) {
         this.player.y = 0;
         this.player.vy = 0;
+        if (this.player.wasAirborne) {
+          this.player.wasAirborne = false;
+          this.player.squashY = 0.86;
+          this.spawnBurst(this.player.x, 0.05, this.player.z, 0xe2e8f0, 5);
+        }
       }
     }
 
@@ -1754,88 +1780,401 @@ export class BadmintonEngine {
   private triggerSwingAnim(actor: ActorState, type: ShotType): void {
     actor.swingType = type;
     actor.swingDuration =
-      type === 'smash' ? 0.28 : type === 'drop' ? 0.24 : 0.32;
+      type === 'smash'
+        ? 0.36
+        : type === 'clear'
+          ? 0.42
+          : type === 'drop'
+            ? 0.32
+            : type === 'serve'
+              ? 0.34
+              : 0.35;
     actor.swingTimer = actor.swingDuration;
+
+    // Trigger dynamic badminton lunge when striking low/forward or hitting fast
+    const spd = Math.hypot(actor.vx, actor.vz);
+    if (actor.y <= 0.08 && (type === 'drop' || spd > 2.8)) {
+      actor.lungeTimer = 0.36;
+      const dirLen = spd > 0.4 ? spd : 1;
+      actor.lungeDirX = spd > 0.4 ? actor.vx / dirLen : 0;
+      actor.lungeDirZ = spd > 0.4 ? actor.vz / dirLen : actor.facingY === 0 ? -1 : 1;
+    }
+    if (type === 'smash' && actor.y <= 0.08) {
+      actor.squashY = 0.9;
+    }
   }
 
   private updateActorAnimation(actor: ActorState, dt: number): void {
     const r = actor.rig;
-    r.root.position.set(actor.x, actor.y, actor.z);
-    r.root.rotation.y = actor.facingY;
+    const speed = Math.hypot(actor.vx, actor.vz);
+    const isPlayer = actor.facingY === 0;
 
-    // Grounded contact shadow softens and scales gently when player jumps
+    // Convert world velocity into actor's local facing frame (+localX right, -localZ forward)
+    const localVx = isPlayer ? actor.vx : -actor.vx;
+    const localVz = isPlayer ? actor.vz : -actor.vz;
+
+    // 1. Dynamic hip yaw smoothly angles into lateral/diagonal sprint while keeping court awareness
+    const travelYawOffset =
+      speed > 0.65
+        ? THREE.MathUtils.clamp(-localVx * 0.095, -0.52, 0.52)
+        : 0;
+    // Slight athletic side-on stance during idle/ready so chest faces shuttle cleanly
+    const readyStanceOffset = isPlayer ? -0.14 : 0.14;
+    const targetYaw =
+      actor.facingY + (speed > 0.65 ? travelYawOffset : readyStanceOffset);
+    actor.bodyYaw = THREE.MathUtils.damp(actor.bodyYaw, targetYaw, 11, dt);
+
+    // Squash & stretch elastic spring recovery
+    actor.squashY = THREE.MathUtils.damp(actor.squashY, 1.0, 14, dt);
+    const invXZ = 1 / Math.sqrt(Math.max(0.75, actor.squashY));
+    r.root.position.set(actor.x, actor.y, actor.z);
+    r.root.rotation.y = actor.bodyYaw;
+    r.root.scale.set(invXZ, actor.squashY, invXZ);
+
+    // Grounded contact shadow responds crisply to jumps
     r.shadow.position.set(actor.x, 0.032, actor.z);
-    const shScale = Math.max(0.55, 1.0 - actor.y * 0.28);
+    const shScale = Math.max(0.52, 1.05 - actor.y * 0.28);
     r.shadow.scale.setScalar(shScale);
     (r.shadow.material as THREE.MeshBasicMaterial).opacity =
-      0.55 * Math.max(0.35, 1 - actor.y * 0.32);
+      0.56 * Math.max(0.32, 1 - actor.y * 0.34);
 
-    const speed = Math.hypot(actor.vx, actor.vz);
-    actor.animPhase += dt * (speed > 0.35 ? 12.5 : 3.1);
+    // Advance stride / ready-bounce phase scaled smoothly to actual ground speed
+    const freq = speed > 0.4 ? 6.5 + speed * 1.65 : 4.2;
+    actor.animPhase += dt * freq;
 
-    // Subtle celebration bounce
+    // Decay lunge timer
+    if (actor.lungeTimer > 0) actor.lungeTimer = Math.max(0, actor.lungeTimer - dt);
+    const lungeBlend =
+      actor.lungeTimer > 0
+        ? Math.sin(Math.min(1, actor.lungeTimer / 0.36) * Math.PI)
+        : 0;
+
+    // 2. Pelvis height, bounce, athletic ready crouch & lunge drop
+    const baseHipY = 0.87; // athletic slightly bent-knee baseline (never stiff locked legs!)
     if (actor.celebrateTimer > 0) {
       actor.celebrateTimer -= dt;
-      r.body.position.y = 0.92 + Math.abs(Math.sin(actor.celebrateTimer * 10)) * 0.14;
-    } else if (actor.y > 0.05) {
-      r.body.position.y = 0.95;
+      const bounce = Math.abs(Math.sin(actor.celebrateTimer * 10.5)) * 0.16;
+      r.body.position.y = THREE.MathUtils.damp(r.body.position.y, 0.9 + bounce, 18, dt);
+    } else if (actor.y > 0.06) {
+      r.body.position.y = THREE.MathUtils.damp(r.body.position.y, 0.94, 14, dt);
+    } else if (lungeBlend > 0.05) {
+      r.body.position.y = THREE.MathUtils.damp(
+        r.body.position.y,
+        baseHipY - lungeBlend * 0.19,
+        16,
+        dt,
+      );
+    } else if (speed > 0.4) {
+      const bob = Math.abs(Math.sin(actor.animPhase)) * Math.min(0.068, speed * 0.011);
+      r.body.position.y = THREE.MathUtils.damp(r.body.position.y, baseHipY + bob - 0.02, 16, dt);
     } else {
-      r.body.position.y = 0.92 + (speed > 0.35 ? Math.abs(Math.sin(actor.animPhase)) * 0.045 : Math.sin(actor.animPhase) * 0.015);
+      // Split-step athletic ready bounce
+      const readyHop = Math.abs(Math.sin(actor.animPhase * 0.85)) * 0.022;
+      r.body.position.y = THREE.MathUtils.damp(r.body.position.y, baseHipY + readyHop, 12, dt);
     }
 
-    // Athletic crouch/lean into running direction
-    const localVz = actor.facingY === 0 ? actor.vz : -actor.vz;
-    const leanFwd = THREE.MathUtils.clamp(localVz * 0.042, -0.24, 0.18);
-    const leanSide = THREE.MathUtils.clamp((actor.facingY === 0 ? -actor.vx : actor.vx) * 0.04, -0.2, 0.2);
-    r.body.rotation.x = THREE.MathUtils.damp(r.body.rotation.x, leanFwd - 0.14, 12, dt);
-    r.body.rotation.z = THREE.MathUtils.damp(r.body.rotation.z, leanSide, 12, dt);
+    // 3. Pelvis lean & twist into movement
+    const leanFwdTarget = THREE.MathUtils.clamp(localVz * 0.048, -0.28, 0.2);
+    const leanSideTarget = THREE.MathUtils.clamp(-localVx * 0.052, -0.24, 0.24);
+    r.body.rotation.x = THREE.MathUtils.damp(
+      r.body.rotation.x,
+      leanFwdTarget - 0.1 - lungeBlend * 0.12,
+      13,
+      dt,
+    );
+    r.body.rotation.z = THREE.MathUtils.damp(
+      r.body.rotation.z,
+      leanSideTarget,
+      13,
+      dt,
+    );
 
-    // Leg stride / jump tuck
-    const stride = actor.y > 0.08 ? 0.55 : Math.min(1, speed / 4.2) * 0.65;
-    const legSwing = Math.sin(actor.animPhase) * stride;
-    r.leftLeg.rotation.x = actor.y > 0.08 ? -0.45 : legSwing;
-    r.leftShin.rotation.x = actor.y > 0.08 ? 0.85 : Math.max(0, -legSwing) * 0.6;
-    r.rightLeg.rotation.x = actor.y > 0.08 ? -0.3 : -legSwing;
-    r.rightShin.rotation.x = actor.y > 0.08 ? 0.72 : Math.max(0, legSwing) * 0.6;
+    // 4. Leg & Ankle Footwork (supports sprint, side-shuffle, lunge & airborne scissor jump!)
+    const isMoving = speed > 0.4;
+    const isSideShuffle = isMoving && Math.abs(localVx) > Math.abs(localVz) * 1.15;
+    const strideAmp = Math.min(1, speed / 5.2) * 0.78;
+    const sinP = Math.sin(actor.animPhase);
+    const cosP = Math.cos(actor.animPhase);
 
-    // Arm & Racket swing choreography
+    if (actor.y > 0.08) {
+      // Dynamic jump-smash scissor kick arch
+      const rising = actor.vy > 0;
+      const tL = rising ? -0.58 : -0.22;
+      const tR = rising ? 0.34 : -0.56;
+      r.leftLeg.rotation.x = THREE.MathUtils.damp(r.leftLeg.rotation.x, tL, 14, dt);
+      r.leftLeg.rotation.z = THREE.MathUtils.damp(r.leftLeg.rotation.z, -0.1, 12, dt);
+      r.leftShin.rotation.x = THREE.MathUtils.damp(r.leftShin.rotation.x, rising ? 0.92 : 0.68, 14, dt);
+      r.leftAnkle.rotation.x = THREE.MathUtils.damp(r.leftAnkle.rotation.x, 0.32, 12, dt);
+
+      r.rightLeg.rotation.x = THREE.MathUtils.damp(r.rightLeg.rotation.x, tR, 14, dt);
+      r.rightLeg.rotation.z = THREE.MathUtils.damp(r.rightLeg.rotation.z, 0.1, 12, dt);
+      r.rightShin.rotation.x = THREE.MathUtils.damp(r.rightShin.rotation.x, rising ? 0.85 : 0.62, 14, dt);
+      r.rightAnkle.rotation.x = THREE.MathUtils.damp(r.rightAnkle.rotation.x, 0.36, 12, dt);
+    } else if (lungeBlend > 0.12) {
+      // Deep pro badminton lunge: right leg steps forward bent, left leg trails behind straight!
+      r.rightLeg.rotation.x = THREE.MathUtils.damp(r.rightLeg.rotation.x, -0.88 * lungeBlend, 16, dt);
+      r.rightLeg.rotation.z = THREE.MathUtils.damp(r.rightLeg.rotation.z, 0.14 * lungeBlend, 14, dt);
+      r.rightShin.rotation.x = THREE.MathUtils.damp(r.rightShin.rotation.x, 1.02 * lungeBlend, 16, dt);
+      r.rightAnkle.rotation.x = THREE.MathUtils.damp(r.rightAnkle.rotation.x, -0.18 * lungeBlend, 14, dt);
+
+      r.leftLeg.rotation.x = THREE.MathUtils.damp(r.leftLeg.rotation.x, 0.56 * lungeBlend, 16, dt);
+      r.leftLeg.rotation.z = THREE.MathUtils.damp(r.leftLeg.rotation.z, -0.16 * lungeBlend, 14, dt);
+      r.leftShin.rotation.x = THREE.MathUtils.damp(r.leftShin.rotation.x, 0.25 * lungeBlend, 16, dt);
+      r.leftAnkle.rotation.x = THREE.MathUtils.damp(r.leftAnkle.rotation.x, 0.24 * lungeBlend, 14, dt);
+    } else if (isSideShuffle) {
+      // Springy lateral crab-step footwork
+      const spread = 0.22 + Math.abs(sinP) * strideAmp * 0.38;
+      r.leftLeg.rotation.z = THREE.MathUtils.damp(r.leftLeg.rotation.z, -spread, 16, dt);
+      r.rightLeg.rotation.z = THREE.MathUtils.damp(r.rightLeg.rotation.z, spread, 16, dt);
+      r.leftLeg.rotation.x = THREE.MathUtils.damp(r.leftLeg.rotation.x, -0.28 + cosP * 0.14, 16, dt);
+      r.rightLeg.rotation.x = THREE.MathUtils.damp(r.rightLeg.rotation.x, -0.28 - cosP * 0.14, 16, dt);
+      r.leftShin.rotation.x = THREE.MathUtils.damp(r.leftShin.rotation.x, 0.56, 16, dt);
+      r.rightShin.rotation.x = THREE.MathUtils.damp(r.rightShin.rotation.x, 0.56, 16, dt);
+      r.leftAnkle.rotation.x = THREE.MathUtils.damp(r.leftAnkle.rotation.x, -0.18, 14, dt);
+      r.rightAnkle.rotation.x = THREE.MathUtils.damp(r.rightAnkle.rotation.x, -0.18, 14, dt);
+    } else if (isMoving) {
+      // Energetic forward/back sprint stride with heel-to-toe knee lift
+      const dirSign = localVz <= 0.1 ? 1 : -1;
+      const swing = sinP * strideAmp * dirSign;
+      r.leftLeg.rotation.x = THREE.MathUtils.damp(r.leftLeg.rotation.x, swing - 0.1, 18, dt);
+      r.leftLeg.rotation.z = THREE.MathUtils.damp(r.leftLeg.rotation.z, -0.05, 14, dt);
+      r.leftShin.rotation.x = THREE.MathUtils.damp(
+        r.leftShin.rotation.x,
+        Math.max(0.18, -sinP * dirSign * 0.85 + 0.28),
+        18,
+        dt,
+      );
+      r.leftAnkle.rotation.x = THREE.MathUtils.damp(
+        r.leftAnkle.rotation.x,
+        cosP * 0.22 - 0.08,
+        16,
+        dt,
+      );
+
+      r.rightLeg.rotation.x = THREE.MathUtils.damp(r.rightLeg.rotation.x, -swing - 0.1, 18, dt);
+      r.rightLeg.rotation.z = THREE.MathUtils.damp(r.rightLeg.rotation.z, 0.05, 14, dt);
+      r.rightShin.rotation.x = THREE.MathUtils.damp(
+        r.rightShin.rotation.x,
+        Math.max(0.18, sinP * dirSign * 0.85 + 0.28),
+        18,
+        dt,
+      );
+      r.rightAnkle.rotation.x = THREE.MathUtils.damp(
+        r.rightAnkle.rotation.x,
+        -cosP * 0.22 - 0.08,
+        16,
+        dt,
+      );
+    } else {
+      // Athletic ready stance (knees bent wide, heels lightly lifted, ready to explode!)
+      const pulse = Math.abs(Math.sin(actor.animPhase * 0.85));
+      r.leftLeg.rotation.x = THREE.MathUtils.damp(r.leftLeg.rotation.x, -0.26 - pulse * 0.06, 12, dt);
+      r.leftLeg.rotation.z = THREE.MathUtils.damp(r.leftLeg.rotation.z, -0.14, 12, dt);
+      r.leftShin.rotation.x = THREE.MathUtils.damp(r.leftShin.rotation.x, 0.52 + pulse * 0.1, 12, dt);
+      r.leftAnkle.rotation.x = THREE.MathUtils.damp(r.leftAnkle.rotation.x, -0.22, 12, dt);
+
+      r.rightLeg.rotation.x = THREE.MathUtils.damp(r.rightLeg.rotation.x, -0.22 - pulse * 0.06, 12, dt);
+      r.rightLeg.rotation.z = THREE.MathUtils.damp(r.rightLeg.rotation.z, 0.14, 12, dt);
+      r.rightShin.rotation.x = THREE.MathUtils.damp(r.rightShin.rotation.x, 0.48 + pulse * 0.1, 12, dt);
+      r.rightAnkle.rotation.x = THREE.MathUtils.damp(r.rightAnkle.rotation.x, -0.2, 12, dt);
+    }
+
+    // 5. Independent Chest Twist + 3-Phase Explosive Arm/Wrist Swing + Swoosh Arc
+    const arcMat = r.swingArc.material as THREE.MeshBasicMaterial;
     if (actor.swingTimer > 0) {
-      actor.swingTimer -= dt;
-      const p = 1 - Math.max(0, actor.swingTimer / actor.swingDuration);
+      actor.swingTimer = Math.max(0, actor.swingTimer - dt);
+      const u = 1 - actor.swingTimer / actor.swingDuration; // 0 -> 1
+
+      // 3-phase curve: 0..0.22 windup coil, 0.22..0.52 explosive snap, 0.52..1.0 follow-through
+      let k = 0;
+      let arcOpacity = 0;
+      if (u < 0.22) {
+        const w = u / 0.22;
+        k = -0.35 * Math.sin(w * Math.PI * 0.5);
+      } else if (u < 0.52) {
+        const s = (u - 0.22) / 0.3;
+        // Fast ease-out cubic snap
+        k = THREE.MathUtils.lerp(-0.35, 1.0, 1 - Math.pow(1 - s, 3));
+        arcOpacity = Math.sin(s * Math.PI) * (actor.swingType === 'smash' ? 0.86 : 0.48);
+      } else {
+        const f = (u - 0.52) / 0.48;
+        k = THREE.MathUtils.lerp(1.0, 0.82, f);
+        arcOpacity = Math.max(0, (1 - f * 1.4) * 0.28);
+      }
+
       if (actor.swingType === 'smash' || actor.swingType === 'clear') {
-        // Overhead power arc
-        const arc = THREE.MathUtils.lerp(-2.55, 0.72, Math.pow(p, 0.75));
-        r.rightArm.rotation.set(arc, -0.15, 0.22);
-        r.rightForeArm.rotation.set(THREE.MathUtils.lerp(-0.5, -0.1, p), 0, 0);
-        r.leftArm.rotation.set(-0.65 + p * 0.8, 0.2, -0.38);
+        const isSmash = actor.swingType === 'smash';
+        // Deep shoulder coil back -> whip over top -> chest snaps forward
+        const chestTwist = THREE.MathUtils.lerp(-0.55, 0.48, Math.max(0, Math.min(1, (k + 0.35) / 1.35)));
+        const chestArch = isSmash
+          ? THREE.MathUtils.lerp(-0.38, 0.32, Math.max(0, Math.min(1, (k + 0.35) / 1.35)))
+          : THREE.MathUtils.lerp(-0.28, 0.14, Math.max(0, Math.min(1, (k + 0.35) / 1.35)));
+        r.chest.rotation.set(chestArch, chestTwist, -0.14 * (1 - k));
+
+        r.rightArm.rotation.set(
+          THREE.MathUtils.lerp(-2.75, 0.88, Math.max(0, Math.min(1, (k + 0.35) / 1.35))),
+          -0.18,
+          THREE.MathUtils.lerp(0.55, -0.25, Math.max(0, k)),
+        );
+        r.rightForeArm.rotation.set(
+          THREE.MathUtils.lerp(-1.2, -0.08, Math.max(0, Math.min(1, (k + 0.35) / 1.35))),
+          0,
+          0,
+        );
+        // Snappy badminton wrist pronation!
+        r.wrist.rotation.set(
+          THREE.MathUtils.lerp(-0.55, 0.65, Math.max(0, k)),
+          0,
+          0,
+        );
+        r.leftArm.rotation.set(
+          THREE.MathUtils.lerp(-1.15, 0.48, Math.max(0, k)),
+          0.18,
+          -0.52,
+        );
+        r.leftForeArm.rotation.set(-0.45, 0, 0);
+
+        r.swingArc.rotation.set(0.15, Math.PI / 2, THREE.MathUtils.lerp(1.4, -0.9, u));
+        r.swingArc.position.set(0.24, 0.42, -0.18);
+        arcMat.color.setHex(isSmash ? 0xf97316 : 0xfef08a);
+        r.swingArc.scale.setScalar(isSmash ? 1.28 : 1.0);
       } else if (actor.swingType === 'backhand') {
-        r.rightArm.rotation.set(-0.85, THREE.MathUtils.lerp(-0.9, 0.95, p), -0.28);
-        r.rightForeArm.rotation.set(-0.4, THREE.MathUtils.lerp(-0.4, 0.4, p), 0);
-        r.leftArm.rotation.set(-0.35, 0, -0.3);
+        const p = Math.max(0, Math.min(1, (k + 0.35) / 1.35));
+        r.chest.rotation.set(-0.18, THREE.MathUtils.lerp(0.62, -0.58, p), 0.1);
+        r.rightArm.rotation.set(
+          THREE.MathUtils.lerp(-0.55, -1.35, p),
+          THREE.MathUtils.lerp(-1.15, 1.05, p),
+          -0.38,
+        );
+        r.rightForeArm.rotation.set(-0.55 + p * 0.42, 0, 0);
+        r.wrist.rotation.set(0, THREE.MathUtils.lerp(-0.45, 0.58, p), 0);
+        r.leftArm.rotation.set(-0.32, 0, -0.68);
+        r.leftForeArm.rotation.set(-0.35, 0, 0);
+
+        r.swingArc.rotation.set(Math.PI / 2.2, 0.15, THREE.MathUtils.lerp(2.0, -0.6, u));
+        r.swingArc.position.set(0.0, 0.25, -0.25);
+        arcMat.color.setHex(0x38bdf8);
+        r.swingArc.scale.setScalar(0.95);
       } else if (actor.swingType === 'drop') {
-        r.rightArm.rotation.set(THREE.MathUtils.lerp(-1.15, -0.35, p), 0.1, 0.18);
-        r.rightForeArm.rotation.set(-0.35, 0, 0);
-        r.leftArm.rotation.set(-0.25, 0, -0.24);
+        const p = Math.max(0, Math.min(1, (k + 0.35) / 1.35));
+        r.chest.rotation.set(-0.22 - lungeBlend * 0.16, THREE.MathUtils.lerp(-0.26, 0.12, p), -0.06);
+        r.rightArm.rotation.set(THREE.MathUtils.lerp(-1.45, -0.52, p), 0.12, 0.22);
+        r.rightForeArm.rotation.set(-0.45, 0, 0);
+        r.wrist.rotation.set(THREE.MathUtils.lerp(-0.25, 0.22, p), 0, 0);
+        r.leftArm.rotation.set(0.18, 0, -0.78);
+        r.leftForeArm.rotation.set(-0.22, 0, 0);
+        arcOpacity *= 0.45;
+        arcMat.color.setHex(0x34d399);
+        r.swingArc.scale.setScalar(0.8);
       } else if (actor.swingType === 'serve') {
-        r.rightArm.rotation.set(THREE.MathUtils.lerp(0.55, -0.85, p), 0.08, 0.16);
-        r.rightForeArm.rotation.set(-0.35, 0, 0);
+        const p = Math.max(0, Math.min(1, (k + 0.35) / 1.35));
+        r.chest.rotation.set(-0.14, THREE.MathUtils.lerp(-0.34, 0.22, p), 0);
+        r.rightArm.rotation.set(THREE.MathUtils.lerp(0.68, -0.92, p), 0.08, 0.18);
+        r.rightForeArm.rotation.set(-0.38, 0, 0);
+        r.wrist.rotation.set(THREE.MathUtils.lerp(-0.18, 0.32, p), 0, 0);
+        r.leftArm.rotation.set(-0.68, 0.28, -0.25);
+        r.leftForeArm.rotation.set(-0.45, 0, 0);
+        arcOpacity *= 0.35;
+        arcMat.color.setHex(0xfef3c7);
+        r.swingArc.scale.setScalar(0.82);
       } else {
         // Forehand whip
-        r.rightArm.rotation.set(THREE.MathUtils.lerp(-0.4, -1.35, p), THREE.MathUtils.lerp(0.9, -0.85, p), 0.32);
-        r.rightForeArm.rotation.set(-0.25, 0, 0);
+        const p = Math.max(0, Math.min(1, (k + 0.35) / 1.35));
+        r.chest.rotation.set(-0.16, THREE.MathUtils.lerp(-0.56, 0.48, p), -0.08);
+        r.rightArm.rotation.set(
+          THREE.MathUtils.lerp(-0.35, -1.55, p),
+          THREE.MathUtils.lerp(1.12, -0.98, p),
+          0.42,
+        );
+        r.rightForeArm.rotation.set(THREE.MathUtils.lerp(-0.68, -0.14, p), 0, 0);
+        r.wrist.rotation.set(0, THREE.MathUtils.lerp(0.45, -0.55, p), 0);
+        r.leftArm.rotation.set(-0.28, -0.12, -0.68);
+        r.leftForeArm.rotation.set(-0.42, 0, 0);
+
+        r.swingArc.rotation.set(Math.PI / 2.2, -0.18, THREE.MathUtils.lerp(-1.2, 1.4, u));
+        r.swingArc.position.set(0.14, 0.26, -0.25);
+        arcMat.color.setHex(0xfacc15);
+        r.swingArc.scale.setScalar(1.0);
       }
-      r.racket.rotation.x = -Math.PI / 2.2 + Math.sin(p * Math.PI) * 0.28;
+
+      r.racket.rotation.x = -Math.PI / 2.2 + Math.sin(u * Math.PI) * 0.38;
+      arcMat.opacity = arcOpacity;
+      r.swingArc.visible = arcOpacity > 0.02;
     } else {
-      // Ready stance with subtle athletic breathing bounce
-      const ready = Math.sin(this.elapsedTime * 3.8 + actor.animPhase * 0.2) * 0.04;
-      r.rightArm.rotation.x = THREE.MathUtils.damp(r.rightArm.rotation.x, -0.58 + ready, 10, dt);
-      r.rightArm.rotation.y = THREE.MathUtils.damp(r.rightArm.rotation.y, 0.18, 10, dt);
-      r.rightArm.rotation.z = THREE.MathUtils.damp(r.rightArm.rotation.z, 0.28, 10, dt);
-      r.rightForeArm.rotation.x = THREE.MathUtils.damp(r.rightForeArm.rotation.x, -0.52, 10, dt);
-      r.leftArm.rotation.x = THREE.MathUtils.damp(r.leftArm.rotation.x, -0.42 - ready, 10, dt);
-      r.leftArm.rotation.z = THREE.MathUtils.damp(r.leftArm.rotation.z, -0.32, 10, dt);
-      r.racket.rotation.x = THREE.MathUtils.damp(r.racket.rotation.x, -Math.PI / 2.2, 10, dt);
+      // Smooth elastic recovery to athletic ready stance (counter-swings arms with stride!)
+      const readySway = Math.sin(this.elapsedTime * 3.8 + (isPlayer ? 0 : 1.7)) * 0.05;
+      const runArmSwing = isMoving && !isSideShuffle ? sinP * 0.35 : 0;
+
+      // Subtle chest counter-rotation against hip travel yaw so shoulders stay locked toward the net
+      const chestCounterY = -(actor.bodyYaw - actor.facingY) * 0.65;
+      r.chest.rotation.x = THREE.MathUtils.damp(r.chest.rotation.x, -0.08 - lungeBlend * 0.1, 10, dt);
+      r.chest.rotation.y = THREE.MathUtils.damp(r.chest.rotation.y, chestCounterY, 10, dt);
+      r.chest.rotation.z = THREE.MathUtils.damp(r.chest.rotation.z, 0, 10, dt);
+
+      r.rightArm.rotation.x = THREE.MathUtils.damp(
+        r.rightArm.rotation.x,
+        -0.68 + readySway - runArmSwing * 0.45,
+        10,
+        dt,
+      );
+      r.rightArm.rotation.y = THREE.MathUtils.damp(r.rightArm.rotation.y, 0.24, 10, dt);
+      r.rightArm.rotation.z = THREE.MathUtils.damp(r.rightArm.rotation.z, 0.34, 10, dt);
+      r.rightForeArm.rotation.x = THREE.MathUtils.damp(r.rightForeArm.rotation.x, -0.68, 10, dt);
+      r.wrist.rotation.x = THREE.MathUtils.damp(r.wrist.rotation.x, -0.1, 10, dt);
+      r.wrist.rotation.y = THREE.MathUtils.damp(r.wrist.rotation.y, 0, 10, dt);
+
+      r.leftArm.rotation.x = THREE.MathUtils.damp(
+        r.leftArm.rotation.x,
+        -0.46 - readySway + runArmSwing * 0.65,
+        10,
+        dt,
+      );
+      r.leftArm.rotation.z = THREE.MathUtils.damp(r.leftArm.rotation.z, -0.44, 10, dt);
+      r.leftForeArm.rotation.x = THREE.MathUtils.damp(r.leftForeArm.rotation.x, -0.52, 10, dt);
+      r.racket.rotation.x = THREE.MathUtils.damp(r.racket.rotation.x, -Math.PI / 2.25, 10, dt);
+
+      arcMat.opacity = 0;
+      r.swingArc.visible = false;
     }
+
+    // 6. Live Head Tracking toward the shuttlecock (makes athletes look genuinely aware!)
+    const dxToShuttle = this.sx - actor.x;
+    const dzToShuttle = this.sz - actor.z;
+    const dyToShuttle = this.sy - (actor.y + 1.55);
+    const localShuttleX = isPlayer ? dxToShuttle : -dxToShuttle;
+    const localShuttleZ = isPlayer ? dzToShuttle : -dzToShuttle;
+    const distXZ = Math.max(0.5, Math.hypot(localShuttleX, localShuttleZ));
+    const lookYaw = THREE.MathUtils.clamp(
+      Math.atan2(-localShuttleX, Math.max(0.4, -localShuttleZ)) -
+        r.chest.rotation.y * 0.5,
+      -0.65,
+      0.65,
+    );
+    const lookPitch = THREE.MathUtils.clamp(Math.atan2(dyToShuttle, distXZ), -0.35, 0.58);
+    r.head.rotation.y = THREE.MathUtils.damp(r.head.rotation.y, lookYaw, 10, dt);
+    r.head.rotation.x = THREE.MathUtils.damp(r.head.rotation.x, lookPitch * 0.72, 10, dt);
+
+    // 7. Secondary Motion: fluttering headband tails reacting to run speed & jump air!
+    const flutter =
+      Math.sin(this.elapsedTime * (8 + speed * 2.2) + (isPlayer ? 0 : 1.3)) *
+      (0.08 + speed * 0.032);
+    const liftBack = THREE.MathUtils.clamp(
+      speed * 0.1 + Math.max(0, -actor.vy) * 0.08,
+      0,
+      0.95,
+    );
+    r.headbandTail.rotation.x = THREE.MathUtils.damp(
+      r.headbandTail.rotation.x,
+      0.16 + liftBack + flutter * 0.4,
+      12,
+      dt,
+    );
+    r.headbandTail.rotation.z = THREE.MathUtils.damp(
+      r.headbandTail.rotation.z,
+      THREE.MathUtils.clamp(localVx * 0.08, -0.45, 0.45) + flutter * 0.35,
+      12,
+      dt,
+    );
   }
 
   private syncShuttleVisuals(dt: number): void {

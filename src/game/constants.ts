@@ -32,10 +32,10 @@ export const RULES = {
 } as const;
 
 export const PLAYER_MOVE = {
-  baseSpeed: 5.4,
-  sprintSpeed: 7.3,
-  acceleration: 22.0,
-  deceleration: 18.0,
+  baseSpeed: 5.9,
+  sprintSpeed: 7.9,
+  acceleration: 32.0,
+  deceleration: 26.0,
   boundX: 3.85,
   boundZMin: 0.65,
   boundZMax: 7.75,

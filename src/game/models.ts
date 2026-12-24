@@ -12,17 +12,23 @@ import type { CourtTheme } from './types';
 
 export interface PlayerRig {
   root: THREE.Group;
-  body: THREE.Group;
+  body: THREE.Group; // pelvis / hips pivot
+  chest: THREE.Group; // upper torso pivot for independent shoulder twist
   head: THREE.Group;
+  headbandTail: THREE.Group;
   leftArm: THREE.Group;
   leftForeArm: THREE.Group;
   rightArm: THREE.Group;
   rightForeArm: THREE.Group;
+  wrist: THREE.Group;
   racket: THREE.Group;
+  swingArc: THREE.Mesh;
   leftLeg: THREE.Group;
   leftShin: THREE.Group;
+  leftAnkle: THREE.Group;
   rightLeg: THREE.Group;
   rightShin: THREE.Group;
+  rightAnkle: THREE.Group;
   shadow: THREE.Mesh;
 }
 
@@ -633,188 +639,329 @@ export function buildPlayer(options: {
 }): PlayerRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
-  body.position.y = 0.92; // hip pivot height
+  body.position.y = 0.92; // pelvis / hip pivot height
   root.add(body);
 
   const skinMat = new THREE.MeshStandardMaterial({
     color: options.skinColor,
-    roughness: 0.68,
-    metalness: 0.02,
+    roughness: 0.62,
+    metalness: 0.03,
   });
   const jerseyMat = new THREE.MeshStandardMaterial({
     color: options.jerseyColor,
-    roughness: 0.78,
-    metalness: 0.04,
+    roughness: 0.72,
+    metalness: 0.05,
   });
-  const accentMat = new THREE.MeshStandardMaterial({
+  const jerseyTrimMat = new THREE.MeshStandardMaterial({
     color: options.accentColor,
-    roughness: 0.58,
-    metalness: 0.12,
+    roughness: 0.5,
+    metalness: 0.14,
   });
   const shortsMat = new THREE.MeshStandardMaterial({
     color: options.shortsColor,
-    roughness: 0.82,
-    metalness: 0.02,
+    roughness: 0.8,
+    metalness: 0.03,
   });
   const hairMat = new THREE.MeshStandardMaterial({
     color: options.hairColor,
-    roughness: 0.7,
-    metalness: 0.05,
+    roughness: 0.68,
+    metalness: 0.06,
   });
   const shoeMat = new THREE.MeshStandardMaterial({
     color: options.shoeColor,
-    roughness: 0.46,
-    metalness: 0.12,
+    roughness: 0.42,
+    metalness: 0.14,
   });
   const soleMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
-    roughness: 0.62,
+    roughness: 0.58,
   });
 
-  // Pelvis / Shorts hip block
-  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.18, 0.22), shortsMat);
-  pelvis.position.y = 0;
+  // 1. Rounded sculpted pelvis / athletic shorts base
+  const pelvisGeo = new THREE.CylinderGeometry(0.165, 0.175, 0.19, 14);
+  const pelvis = new THREE.Mesh(pelvisGeo, shortsMat);
+  pelvis.scale.set(1.06, 1, 0.76);
+  pelvis.position.y = 0.0;
   pelvis.castShadow = true;
   body.add(pelvis);
 
-  // Athletic tapered torso
-  const torso = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.205, 0.16, 0.48, 10),
-    jerseyMat,
+  // Waistband trim accent
+  const waistBand = new THREE.Mesh(
+    new THREE.TorusGeometry(0.155, 0.018, 8, 20),
+    jerseyTrimMat,
   );
-  torso.scale.set(1.05, 1, 0.72);
-  torso.position.y = 0.31;
+  waistBand.scale.set(1.06, 0.76, 1);
+  waistBand.rotation.x = Math.PI / 2;
+  waistBand.position.y = 0.092;
+  body.add(waistBand);
+
+  // 2. Independent Chest / Upper Torso Pivot (allows authentic badminton shoulder coil & whip!)
+  const chest = new THREE.Group();
+  chest.position.y = 0.09;
+  body.add(chest);
+
+  // Smooth V-tapered athletic torso via LatheGeometry
+  const torsoProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.148, 0.0),
+    new THREE.Vector2(0.152, 0.09),
+    new THREE.Vector2(0.172, 0.22),
+    new THREE.Vector2(0.205, 0.36),
+    new THREE.Vector2(0.198, 0.43),
+    new THREE.Vector2(0.125, 0.47),
+    new THREE.Vector2(0.068, 0.48),
+    new THREE.Vector2(0.0, 0.48),
+  ];
+  const torsoGeo = new THREE.LatheGeometry(torsoProfile, 16);
+  const torso = new THREE.Mesh(torsoGeo, jerseyMat);
+  torso.scale.set(1.08, 1.0, 0.72);
   torso.castShadow = true;
-  body.add(torso);
+  chest.add(torso);
 
-  // Jersey shoulder stripe accent
-  const stripe = new THREE.Mesh(
-    new THREE.BoxGeometry(0.4, 0.09, 0.255),
-    accentMat,
+  // Dynamic athletic chest/back chevron stripe + collar
+  const shoulderArc = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.208, 0.194, 0.075, 16, 1, false),
+    jerseyTrimMat,
   );
-  stripe.position.y = 0.44;
-  body.add(stripe);
+  shoulderArc.scale.set(1.08, 1.0, 0.73);
+  shoulderArc.position.y = 0.365;
+  chest.add(shoulderArc);
 
-  // Back number panel
+  const collar = new THREE.Mesh(
+    new THREE.TorusGeometry(0.075, 0.014, 8, 16),
+    jerseyTrimMat,
+  );
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = 0.475;
+  chest.add(collar);
+
+  // Side accent stripes for sharp silhouette readability from broadcast cam
+  for (const s of [-1, 1]) {
+    const sideStripe = new THREE.Mesh(
+      new THREE.BoxGeometry(0.022, 0.34, 0.06),
+      jerseyTrimMat,
+    );
+    sideStripe.position.set(s * 0.188, 0.2, 0);
+    sideStripe.rotation.z = s * -0.14;
+    chest.add(sideStripe);
+  }
+
+  // Back number plate
   const backPanel = new THREE.Mesh(
-    new THREE.BoxGeometry(0.18, 0.18, 0.02),
-    accentMat,
+    new THREE.BoxGeometry(0.15, 0.14, 0.016),
+    jerseyTrimMat,
   );
-  backPanel.position.set(0, 0.32, 0.14);
-  body.add(backPanel);
+  backPanel.position.set(0, 0.23, 0.132);
+  chest.add(backPanel);
 
-  // Neck + Head
+  // 3. Neck + Sculpted Head + Dynamic Headband Ribbon Tails
   const neck = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.058, 0.068, 0.1, 8),
+    new THREE.CylinderGeometry(0.056, 0.066, 0.11, 10),
     skinMat,
   );
-  neck.position.y = 0.59;
-  body.add(neck);
+  neck.position.y = 0.52;
+  chest.add(neck);
 
   const head = new THREE.Group();
-  head.position.y = 0.72;
-  body.add(head);
+  head.position.y = 0.645;
+  chest.add(head);
 
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.135, 14, 12), skinMat);
-  cranium.scale.set(0.95, 1.08, 1.0);
+  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 14), skinMat);
+  cranium.scale.set(0.94, 1.06, 0.99);
   cranium.castShadow = true;
   head.add(cranium);
 
-  // Sculpted hair cap
+  // Subtle nose bridge facing -Z so head tracking direction is unmistakably readable
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.055, 6), skinMat);
+  nose.rotation.x = -Math.PI / 2;
+  nose.position.set(0, -0.012, -0.13);
+  head.add(nose);
+
+  // Ears
+  const earGeo = new THREE.SphereGeometry(0.026, 8, 8);
+  for (const s of [-1, 1]) {
+    const ear = new THREE.Mesh(earGeo, skinMat);
+    ear.scale.set(0.55, 1.0, 0.8);
+    ear.position.set(s * 0.122, -0.005, 0);
+    head.add(ear);
+  }
+
+  // Layered athletic hair cap + dynamic crown crest
   const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.142, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    new THREE.SphereGeometry(0.137, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
     hairMat,
   );
-  hairCap.position.y = 0.025;
-  hairCap.rotation.x = -0.2;
+  hairCap.position.y = 0.024;
+  hairCap.rotation.x = -0.22;
   hairCap.castShadow = true;
   head.add(hairCap);
 
-  // Athletic headband
+  const hairBack = new THREE.Mesh(
+    new THREE.SphereGeometry(0.126, 10, 8),
+    hairMat,
+  );
+  hairBack.scale.set(0.95, 0.72, 0.8);
+  hairBack.position.set(0, -0.02, 0.048);
+  head.add(hairBack);
+
   const band = new THREE.Mesh(
-    new THREE.TorusGeometry(0.136, 0.016, 6, 18),
-    accentMat,
+    new THREE.TorusGeometry(0.131, 0.015, 8, 22),
+    jerseyTrimMat,
   );
   band.rotation.x = Math.PI / 2 - 0.18;
-  band.position.y = 0.04;
+  band.position.y = 0.036;
   head.add(band);
 
-  // Build arms (Right arm holds racket)
+  // Trailing headband knot + fluttering ribbon tails at back (+Z) for lively secondary motion!
+  const headbandTail = new THREE.Group();
+  headbandTail.position.set(0, 0.02, 0.132);
+  head.add(headbandTail);
+  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), jerseyTrimMat);
+  headbandTail.add(knot);
+  const tailGeo = new THREE.BoxGeometry(0.022, 0.14, 0.006);
+  const tailL = new THREE.Mesh(tailGeo, jerseyTrimMat);
+  tailL.position.set(-0.018, -0.065, 0.012);
+  tailL.rotation.z = -0.22;
+  tailL.rotation.x = 0.25;
+  headbandTail.add(tailL);
+  const tailR = new THREE.Mesh(tailGeo, jerseyTrimMat);
+  tailR.position.set(0.018, -0.075, 0.016);
+  tailR.rotation.z = 0.24;
+  tailR.rotation.x = 0.34;
+  headbandTail.add(tailR);
+
+  // 4. Sculpted Articulated Arms with Rounded Deltoid/Elbow Joints & Wrist Pivot
   const makeArm = (side: -1 | 1) => {
     const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.25, 0.49, 0);
+    shoulder.position.set(side * 0.248, 0.405, 0);
 
-    const sleeve = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.068, 0.058, 0.13, 8),
+    // Rounded deltoid shoulder ball inside jersey sleeve
+    const shoulderBall = new THREE.Mesh(
+      new THREE.SphereGeometry(0.068, 10, 10),
       jerseyMat,
     );
-    sleeve.position.y = -0.04;
+    shoulderBall.castShadow = true;
+    shoulder.add(shoulderBall);
+
+    const sleeve = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.064, 0.056, 0.11, 10),
+      jerseyMat,
+    );
+    sleeve.position.y = -0.055;
     shoulder.add(sleeve);
 
+    const cuff = new THREE.Mesh(
+      new THREE.TorusGeometry(0.056, 0.008, 6, 14),
+      jerseyTrimMat,
+    );
+    cuff.rotation.x = Math.PI / 2;
+    cuff.position.y = -0.108;
+    shoulder.add(cuff);
+
     const upper = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.052, 0.044, 0.27, 8),
+      new THREE.CylinderGeometry(0.05, 0.042, 0.22, 10),
       skinMat,
     );
-    upper.position.y = -0.15;
+    upper.position.y = -0.165;
     upper.castShadow = true;
     shoulder.add(upper);
 
     const forePivot = new THREE.Group();
-    forePivot.position.y = -0.28;
+    forePivot.position.y = -0.27;
     shoulder.add(forePivot);
 
-    const fore = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.044, 0.036, 0.25, 8),
+    // Smooth elbow joint sphere
+    const elbowBall = new THREE.Mesh(
+      new THREE.SphereGeometry(0.042, 8, 8),
       skinMat,
     );
-    fore.position.y = -0.125;
+    forePivot.add(elbowBall);
+
+    const fore = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.042, 0.032, 0.23, 10),
+      skinMat,
+    );
+    fore.position.y = -0.115;
     fore.castShadow = true;
     forePivot.add(fore);
 
-    // Wristband
-    const wrist = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.04, 0.04, 0.05, 8),
-      accentMat,
+    const wristband = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.037, 0.036, 0.052, 10),
+      jerseyTrimMat,
     );
-    wrist.position.y = -0.23;
+    wristband.position.y = -0.21;
+    forePivot.add(wristband);
+
+    const wrist = new THREE.Group();
+    wrist.position.y = -0.245;
     forePivot.add(wrist);
 
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.044, 8, 8), skinMat);
-    hand.position.y = -0.27;
-    forePivot.add(hand);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 8), skinMat);
+    hand.scale.set(0.9, 1.05, 0.78);
+    hand.position.y = -0.018;
+    wrist.add(hand);
 
-    return { shoulder, forePivot };
+    return { shoulder, forePivot, wrist };
   };
 
   const right = makeArm(1);
-  body.add(right.shoulder);
+  chest.add(right.shoulder);
   const left = makeArm(-1);
-  body.add(left.shoulder);
+  chest.add(left.shoulder);
 
-  // Detailed Badminton Racket mounted in right hand
+  // Detailed Badminton Racket mounted in right wrist pivot
   const racket = buildRacket(options.racketColor);
-  racket.position.set(0, -0.28, -0.02);
+  racket.position.set(0, -0.025, -0.015);
   racket.rotation.x = -Math.PI / 2.2;
-  right.forePivot.add(racket);
+  right.wrist.add(racket);
 
-  // Build legs
+  // Crisp translucent swing arc swoosh attached to chest (flashes during rapid swings!)
+  const swingArcGeo = new THREE.RingGeometry(0.62, 0.92, 24, 1, -0.45, 1.65);
+  const swingArcMat = new THREE.MeshBasicMaterial({
+    color: options.racketColor,
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const swingArc = new THREE.Mesh(swingArcGeo, swingArcMat);
+  swingArc.position.set(0.18, 0.36, -0.22);
+  swingArc.visible = false;
+  chest.add(swingArc);
+
+  // 5. Sculpted Legs with Rounded Hip, Knee & Ankle Pivots + Athletic Sneakers
   const makeLeg = (side: -1 | 1) => {
     const hip = new THREE.Group();
-    hip.position.set(side * 0.115, -0.06, 0);
+    hip.position.set(side * 0.115, -0.055, 0);
+
+    const hipBall = new THREE.Mesh(
+      new THREE.SphereGeometry(0.086, 10, 8),
+      shortsMat,
+    );
+    hip.add(hipBall);
 
     const shortLeg = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.088, 0.078, 0.26, 8),
+      new THREE.CylinderGeometry(0.086, 0.08, 0.25, 12),
       shortsMat,
     );
     shortLeg.position.y = -0.12;
     shortLeg.castShadow = true;
     hip.add(shortLeg);
 
+    // Shorts hem stripe
+    const hem = new THREE.Mesh(
+      new THREE.TorusGeometry(0.08, 0.008, 6, 14),
+      jerseyTrimMat,
+    );
+    hem.rotation.x = Math.PI / 2;
+    hem.position.y = -0.242;
+    hip.add(hem);
+
     const thigh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.072, 0.058, 0.34, 8),
+      new THREE.CylinderGeometry(0.072, 0.056, 0.25, 10),
       skinMat,
     );
-    thigh.position.y = -0.26;
+    thigh.position.y = -0.31;
     thigh.castShadow = true;
     hip.add(thigh);
 
@@ -822,39 +969,65 @@ export function buildPlayer(options: {
     shinPivot.position.y = -0.43;
     hip.add(shinPivot);
 
-    const calf = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.058, 0.042, 0.34, 8),
+    // Rounded knee joint
+    const kneeBall = new THREE.Mesh(
+      new THREE.SphereGeometry(0.056, 10, 8),
       skinMat,
     );
-    calf.position.y = -0.17;
+    shinPivot.add(kneeBall);
+
+    const calf = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.058, 0.039, 0.34, 10),
+      skinMat,
+    );
+    calf.position.y = -0.165;
     calf.castShadow = true;
     shinPivot.add(calf);
 
-    // Sock
     const sock = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.049, 0.043, 0.13, 8),
+      new THREE.CylinderGeometry(0.046, 0.04, 0.135, 10),
       soleMat,
     );
-    sock.position.y = -0.32;
+    sock.position.y = -0.315;
     shinPivot.add(sock);
 
-    // Sneaker with rubber sole contrast
-    const shoe = new THREE.Mesh(
-      new THREE.BoxGeometry(0.11, 0.08, 0.24),
-      shoeMat,
-    );
-    shoe.position.set(0, -0.39, -0.045);
-    shoe.castShadow = true;
-    shinPivot.add(shoe);
+    const anklePivot = new THREE.Group();
+    anklePivot.position.y = -0.38;
+    shinPivot.add(anklePivot);
 
-    const sole = new THREE.Mesh(
-      new THREE.BoxGeometry(0.116, 0.028, 0.25),
+    const ankleBall = new THREE.Mesh(
+      new THREE.SphereGeometry(0.042, 8, 8),
       soleMat,
     );
-    sole.position.set(0, -0.43, -0.045);
-    shinPivot.add(sole);
+    anklePivot.add(ankleBall);
 
-    return { hip, shinPivot };
+    // Contoured badminton court sneaker
+    const heel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.108, 0.076, 0.14),
+      shoeMat,
+    );
+    heel.position.set(0, -0.012, 0.015);
+    heel.castShadow = true;
+    anklePivot.add(heel);
+
+    const toe = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.048, 0.052, 0.11, 10),
+      shoeMat,
+    );
+    toe.rotation.x = Math.PI / 2;
+    toe.scale.set(1.06, 1, 0.65);
+    toe.position.set(0, -0.02, -0.095);
+    toe.castShadow = true;
+    anklePivot.add(toe);
+
+    const sole = new THREE.Mesh(
+      new THREE.BoxGeometry(0.114, 0.026, 0.245),
+      soleMat,
+    );
+    sole.position.set(0, -0.052, -0.04);
+    anklePivot.add(sole);
+
+    return { hip, shinPivot, anklePivot };
   };
 
   const leftL = makeLeg(-1);
@@ -868,25 +1041,31 @@ export function buildPlayer(options: {
     map: shadowTex,
     transparent: true,
     depthWrite: false,
-    opacity: 0.55,
+    opacity: 0.56,
   });
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), shadowMat);
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 1.18), shadowMat);
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.032;
 
   return {
     root,
     body,
+    chest,
     head,
+    headbandTail,
     leftArm: left.shoulder,
     leftForeArm: left.forePivot,
     rightArm: right.shoulder,
     rightForeArm: right.forePivot,
+    wrist: right.wrist,
     racket,
+    swingArc,
     leftLeg: leftL.hip,
     leftShin: leftL.shinPivot,
+    leftAnkle: leftL.anklePivot,
     rightLeg: rightL.hip,
     rightShin: rightL.shinPivot,
+    rightAnkle: rightL.anklePivot,
     shadow,
   };
 }
