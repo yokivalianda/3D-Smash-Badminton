@@ -1,0 +1,6 @@
+{
+  "name": "SMASH 3D – Badminton Championship",
+  "description": "Simulator badminton 3D interaktif dengan fisika shuttlecock realistis, arena indoor profesional, kontrol desktop & mobile, dan lawan AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
